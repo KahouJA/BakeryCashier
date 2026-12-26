@@ -1,4 +1,4 @@
-const CACHE = 'spendlog-v4';
+const CACHE = 'spendlog-v5';
 const SHELL = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', (event) => {
