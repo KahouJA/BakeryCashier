@@ -137,6 +137,7 @@
         <input type="datetime-local" id="backfillDate" style="width:100%;background:#111;border:1px solid #2c2c2c;border-radius:10px;color:#f2f2f2;padding:12px 14px;font-size:15px;">
       </div>
       <button id="submitBtn">Log it</button>
+      <button id="keyBtn" type="button" style="background:#2c2c2c;display:none;">Enter passphrase</button>
       <div class="pending" id="pendingText"></div>
       <button id="undoBtn" style="background:#2c2c2c;display:none;">Undo last entry</button>
     </div>
@@ -275,6 +276,25 @@
 
     const QUEUE_KEY = 'spendlog_queue_v1';
 
+    // Stored on this device only, never in the code.
+    const KEY_KEY = 'spendlog_key_v1';
+    const keyBtn = document.getElementById('keyBtn');
+    const getKey = () => localStorage.getItem(KEY_KEY) || '';
+    function showKeyButton() {
+      keyBtn.style.display = getKey() ? 'none' : 'block';
+    }
+    function forgetKey() {
+      localStorage.removeItem(KEY_KEY);
+      showKeyButton();
+    }
+    keyBtn.addEventListener('click', () => {
+      const key = (prompt('Passphrase') || '').trim();
+      if (!key) return;
+      localStorage.setItem(KEY_KEY, key);
+      showKeyButton();
+      trySync();
+    });
+
     let entryType = 'Spend';
     const typeButtons = document.querySelectorAll('#types button');
     function setType(type) {
@@ -389,7 +409,7 @@
     // a backlog of offline entries would hit Apps Script as a burst of
     // simultaneous requests, which raced each other writing to the Sheet.
     async function trySync() {
-      if (!navigator.onLine || syncInProgress) return;
+      if (!navigator.onLine || syncInProgress || !getKey()) return;
       syncInProgress = true;
       const tried = new Set();
       try {
@@ -404,6 +424,7 @@
               method: 'POST',
               headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // keeps this a "simple request", no CORS preflight
               body: JSON.stringify({
+                key: getKey(),
                 id: entry.id,
                 amount: entry.amount,
                 note: entry.note,
@@ -426,6 +447,10 @@
             }
             saveQueue(q);
             render();
+            if (result && result.message === 'Wrong passphrase') {
+              forgetKey();
+              break;
+            }
           } catch (err) {
             const q = loadQueue();
             const match = q.find(e => e.id === entry.id);
@@ -445,7 +470,7 @@
       return fetch(SCRIPT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'delete', id: id })
+        body: JSON.stringify({ action: 'delete', id: id, key: getKey() })
       }).then((res) => res.json());
     }
 
@@ -477,6 +502,7 @@
         if (result && result.status === 'ok') {
           removeLocally();
         } else {
+          if (result && result.message === 'Wrong passphrase') forgetKey();
           alert('Could not undo: ' + ((result && result.message) || 'unknown error'));
         }
       }).catch(() => alert('Could not undo — check your connection and try again.'));
@@ -536,6 +562,7 @@
     }
 
     updateStatus();
+    showKeyButton();
     render();
     trySync();
   </script>
