@@ -72,6 +72,9 @@
     }
     .badge.synced { color: var(--ok); background: rgba(79,209,139,0.12); }
     .badge.queued { color: var(--danger); background: rgba(255,107,107,0.12); }
+    .types { display: flex; gap: 4px; background: #111; border: 1px solid #2c2c2c; border-radius: 12px; padding: 4px; }
+    .types button { background: transparent; color: var(--muted); padding: 10px 0; font-size: 14px; border-radius: 9px; }
+    .types button[aria-pressed="true"] { background: var(--accent); color: #fff; }
     .toast {
       position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
       background: var(--ok); color: #06210f; padding: 10px 18px;
@@ -92,6 +95,11 @@
     </div>
 
     <div class="card">
+      <div class="types" id="types" role="group" aria-label="Entry type">
+        <button type="button" data-type="Spend" aria-pressed="true">Spend</button>
+        <button type="button" data-type="Refund" aria-pressed="false">Refund</button>
+        <button type="button" data-type="Transfer" aria-pressed="false">Transfer</button>
+      </div>
       <div>
         <label for="institution">Institution</label>
         <select id="institution" style="width:100%;background:#111;border:1px solid #2c2c2c;border-radius:10px;color:#f2f2f2;padding:12px 14px;font-size:15px;">
@@ -266,6 +274,14 @@
     } catch (e) { /* ignore, just start blank */ }
 
     const QUEUE_KEY = 'spendlog_queue_v1';
+
+    let entryType = 'Spend';
+    const typeButtons = document.querySelectorAll('#types button');
+    function setType(type) {
+      entryType = type;
+      typeButtons.forEach(b => b.setAttribute('aria-pressed', b.dataset.type === type));
+    }
+    typeButtons.forEach(b => b.addEventListener('click', () => setType(b.dataset.type)));
     const amountEl = document.getElementById('amount');
     const noteEl = document.getElementById('note');
     const submitBtn = document.getElementById('submitBtn');
@@ -324,7 +340,7 @@
         row.className = 'entry';
         const d = new Date(entry.timestamp);
         const time = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-        const details = [entry.institution, entry.account].filter(Boolean).join(' · ');
+        const details = [entry.type && entry.type !== 'Spend' ? entry.type : null, entry.institution, entry.account].filter(Boolean).join(' · ');
         const errorLine = (!entry.synced && entry.lastError)
           ? '<div style="font-size:11px;color:var(--danger);margin-top:2px;">' + escapeHtml(entry.lastError) + '</div>'
           : '';
@@ -356,6 +372,7 @@
         institution: institution,
         account: account,
         currency: currency,
+        type: entryType,
         timestamp: customTimestamp || Date.now(),
         synced: false,
         lastError: null
@@ -374,12 +391,14 @@
     async function trySync() {
       if (!navigator.onLine || syncInProgress) return;
       syncInProgress = true;
+      const tried = new Set();
       try {
-        // Re-read the queue before each entry, since render()/other code
-        // can mutate it (e.g. an undo) while we're mid-sync.
-        let unsynced = loadQueue().filter(e => !e.synced);
-        for (const entry of unsynced) {
-          if (!navigator.onLine) break;
+        // Re-read the queue before each entry, so undos and new entries
+        // made mid-sync are picked up.
+        let entry;
+        while (navigator.onLine &&
+               (entry = loadQueue().find(e => !e.synced && !tried.has(e.id)))) {
+          tried.add(entry.id);
           try {
             const res = await fetch(SCRIPT_URL, {
               method: 'POST',
@@ -391,6 +410,7 @@
                 institution: entry.institution,
                 account: entry.account,
                 currency: entry.currency,
+                type: entry.type || 'Spend',
                 timestamp: entry.timestamp
               })
             });
@@ -471,7 +491,8 @@
         Number(last.amount) === amount &&
         last.institution === institution &&
         last.account === account &&
-        last.currency === currency;
+        last.currency === currency &&
+        (last.type || 'Spend') === entryType;
     }
 
     submitBtn.addEventListener('click', () => {
@@ -501,6 +522,7 @@
       addEntry(amount, noteEl.value.trim(), institution, account, currency, customTimestamp);
       amountEl.value = '';
       noteEl.value = '';
+      setType('Spend');
       showToast(customTimestamp ? 'Logged (backfilled)' : 'Logged');
       amountEl.focus();
     });
